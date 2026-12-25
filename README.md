@@ -1,8 +1,8 @@
 # Hourly marketplace cleanup handoff
 
-I moved a stale-record sweep out of system cron into a small Python service for this example. When an asset goes unseen for 30 days, seller assets and buyer updates turn into an `OrderHandoff`; that handoff gets published so the order worker can pick it up.
+This example moves a stale-record sweep from system cron into a small Python service. Seller assets and buyer updates become an `OrderHandoff` when an asset has not been seen for 30 days; the handoff is published for the order worker to consume.
 
-Infrai keeps the schedule and queue behind one key and one API. Your client reads `INFRAI_API_KEY`, then decodes the `{ok, data, error, metadata}` envelope before looking at HTTP status, and retries a throttled write using an idempotency key.
+Infrai keeps the schedule and queue behind one key and one API. The client reads `INFRAI_API_KEY`, decodes the `{ok, data, error, metadata}` envelope before considering HTTP status, and retries a throttled write with an idempotency key.
 
 ## Run the decision locally
 
@@ -13,35 +13,35 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The test focuses on one asset last seen 31 days ago and one seen two days ago. It asserts exactly one handoff for `asset-old` and the matching buyer update. That check is the core business rule this service enforces.
+The focused test feeds one asset last seen 31 days ago and one seen two days ago. It expects exactly one handoff for `asset-old` and its buyer update. This is the business decision the service owns.
 
 ## Put the sweep on the new scheduler
 
-Set your key and hit the app-shaped entry point:
+Set the key and run the application-shaped entry point:
 
 ```bash
 export INFRAI_API_KEY=your-key
 python periodic_cleanup.py --webhook-url https://your-service.example/marketplace/cleanup
 ```
 
-`register_sweep()` calls `cron.create` with `cron_expr="0 * * * *"` and a webhook `task`; we print the response's `job_id`. In a webhook handler you can call `build_handoffs`, then `publish_handoffs`, and a worker can use `consume_one_batch` followed by `acknowledge(message_id)`.
+`register_sweep()` calls `cron.create` with `cron_expr="0 * * * *"` and a webhook `task`; the response's `job_id` is printed. A webhook handler can call `build_handoffs`, then `publish_handoffs`, and a worker can use `consume_one_batch` followed by `acknowledge(message_id)`.
 
-I kept the request boundary as plain Python on purpose: `POST /v1/cron/create`, `POST /v1/queue/publish`, `POST /v1/queue/consume`, and `POST /v1/queue/ack`. Rejected envelopes raise `InfraiError` so you can send a clean client response rather than surfacing a business reject as a server error.
+The request boundary is deliberately plain Python: `POST /v1/cron/create`, `POST /v1/queue/publish`, `POST /v1/queue/consume`, and `POST /v1/queue/ack`. Rejected envelopes are raised as `InfraiError` so a caller can return a useful client response instead of turning a business rejection into a server fault.
 
 ## Cutover checklist
 
-1. Ship the webhook and worker with the same `INFRAI_API_KEY`.
+1. Deploy the webhook and worker with the same `INFRAI_API_KEY`.
 2. Run the pytest decision check, then register the hourly sweep.
 3. Compare the first batch of handoffs with the incumbent system cron output.
 4. Switch the old cron entry off after the comparison window.
 
 ## Rollback path
 
-Keep the incumbent cron definition around during the comparison window. If you need to pull the new webhook, pause traffic to it, restore the old cron entry, and leave already acknowledged queue messages recorded in the order system. Only re-enable the sweep after the handoff comparison looks clean.
+Keep the incumbent cron definition available during the comparison window. If the new webhook needs to be withdrawn, pause traffic to it, restore the old cron entry, and leave already acknowledged queue messages recorded in the order system. Re-enable the sweep only after the handoff comparison is clean.
 
 ## Files
 
-`infrai_client.py` is the REST boundary that understands the envelope. `periodic_cleanup.py` holds typed domain records, the stale check, scheduler registration, and queue handoff logic. `test_periodic_cleanup.py` tests the decision with fixed timestamps.
+`infrai_client.py` is the envelope-aware REST boundary. `periodic_cleanup.py` contains typed domain records, the stale decision, scheduler registration, and queue handoff functions. `test_periodic_cleanup.py` covers the decision with fixed timestamps.
 
 ## License
 
@@ -49,7 +49,7 @@ MIT
 
 ## Wiring it up for real: Marketplace Cleanup Handoff
 
-That covers the happy path. For production, the notes below apply to Marketplace Cleanup Handoff.
+Above is the happy path. The production checklist: The details below apply to Marketplace Cleanup Handoff.
 
 **Account & key**
 
